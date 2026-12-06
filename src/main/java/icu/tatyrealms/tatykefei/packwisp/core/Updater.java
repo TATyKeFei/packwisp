@@ -463,24 +463,26 @@ public final class Updater {
         if (downloads.isEmpty()) {
             return;
         }
-        ui.phase("正在下载文件", false);
         int total = downloads.size();
         int threads = Math.max(1, Math.min(config.threads, total));
+        ui.phase("正在下载文件", false);
         if (threads > 1) {
             Log.info("并行下载: " + threads + " 个线程, 共 " + total + " 个文件");
         }
         AtomicInteger completed = new AtomicInteger();
+        DownloadProgressTracker tracker = new DownloadProgressTracker(ui, total, threads);
         ExecutorService pool = Executors.newFixedThreadPool(threads,
                 new DownloadThreadFactory("packwisp-dl"));
         try {
             List<Future<DownloadOutcome>> futures = new ArrayList<Future<DownloadOutcome>>();
             for (int index = 0; index < downloads.size(); index++) {
                 final PlannedFile file = downloads.get(index);
+                final int fileIndex = index;
                 final int fileNumber = index + 1;
                 futures.add(pool.submit(new Callable<DownloadOutcome>() {
                     @Override
                     public DownloadOutcome call() throws Exception {
-                        return downloadOne(file, fileNumber, total, completed);
+                        return downloadOne(file, fileIndex, fileNumber, total, tracker);
                     }
                 }));
             }
@@ -512,10 +514,11 @@ public final class Updater {
                     summary.downloadedBytes += outcome.bytes;
                     Log.info("下载完成 " + file.dest + " (" + IoUtil.humanBytes(outcome.bytes) + ")");
                 }
-                int done = completed.incrementAndGet();
-                ui.progress(done, total, "(" + done + "/" + total + ") 完成");
+                completed.incrementAndGet();
+                tracker.incrementCompleted();
             }
         } finally {
+            tracker.stop();
             // 中断在途任务并回收线程, 保证取消或异常退出时 JVM 能正常结束
             pool.shutdownNow();
         }
@@ -524,10 +527,10 @@ public final class Updater {
     /**
      * 在下载线程中执行单个文件, 返回成功结果或错误信息
      */
-    private DownloadOutcome downloadOne(PlannedFile file, int fileNumber, int total,
-                                        AtomicInteger completed) throws CancelledException {
+    private DownloadOutcome downloadOne(PlannedFile file, int fileIndex, int fileNumber, int total,
+                                        DownloadProgressTracker tracker) throws CancelledException {
         if (file.sourceError != null) {
-            ui.progress(completed.get(), total, file.name + " 失败");
+            tracker.markActive("(" + fileNumber + "/" + total + ") " + file.name + " 失败");
             return DownloadOutcome.failure(file.name + ": " + file.sourceError);
         }
         Path destination;
@@ -539,15 +542,8 @@ public final class Updater {
         Downloader.Listener listener = new Downloader.Listener() {
             @Override
             public void onProgress(long downloaded, long expected) {
-                String percent;
-                if (expected > 0) {
-                    long value = Math.min(100L, downloaded * 100L / expected);
-                    percent = " " + value + "%";
-                } else {
-                    percent = " " + IoUtil.humanBytes(downloaded);
-                }
-                ui.progress(completed.get(), total,
-                        "(" + fileNumber + "/" + total + ") " + file.name + percent);
+                tracker.update(fileIndex, downloaded, expected,
+                        "(" + fileNumber + "/" + total + ") " + file.name);
             }
 
             @Override

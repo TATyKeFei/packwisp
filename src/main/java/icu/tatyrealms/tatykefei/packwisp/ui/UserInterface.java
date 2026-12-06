@@ -19,6 +19,9 @@ public interface UserInterface {
 
     void progress(long done, long total, String detail);
 
+    /** 显示下载速度与线程数（独立区域，GUI 放在底部，命令行并入进度行） */
+    void stats(String text);
+
     void log(String message);
 
     boolean supportsOptionalSelection();

@@ -40,9 +40,9 @@ public final class GuiUi implements UserInterface {
     private final JLabel packLabel;
     private final JLabel phaseLabel;
     private final JProgressBar progressBar;
+    private final JLabel statsLabel;
     private final JButton cancelButton;
     private final JTextArea logArea;
-    private final JPanel finishedPanel;
     private volatile boolean cancelled;
     private volatile boolean finished;
 
@@ -91,10 +91,9 @@ public final class GuiUi implements UserInterface {
         root.add(center, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new BorderLayout());
-        finishedPanel = new JPanel(new BorderLayout());
-        JLabel hint = new JLabel("更新过程中可以随时取消");
-        hint.setFont(hint.getFont().deriveFont(hint.getFont().getSize2D() - 1f));
-        footer.add(hint, BorderLayout.WEST);
+        statsLabel = new JLabel(" ");
+        statsLabel.setFont(statsLabel.getFont().deriveFont(statsLabel.getFont().getSize2D() - 1f));
+        footer.add(statsLabel, BorderLayout.WEST);
         cancelButton = new JButton("取消");
         cancelButton.addActionListener(e -> {
             if (finished) {
@@ -184,6 +183,11 @@ public final class GuiUi implements UserInterface {
                 progressBar.setString(detail);
             }
         });
+    }
+
+    @Override
+    public void stats(final String text) {
+        runLater(() -> statsLabel.setText(text == null || text.isEmpty() ? " " : text));
     }
 
     @Override

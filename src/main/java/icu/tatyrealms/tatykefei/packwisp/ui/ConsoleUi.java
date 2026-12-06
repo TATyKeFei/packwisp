@@ -21,8 +21,8 @@ public final class ConsoleUi implements UserInterface {
     private final boolean interactive;
     private final boolean verbose;
     private volatile boolean cancelled;
-    private int lastPercent = -1;
     private String lastProgress = "";
+    private volatile String lastStats = "";
 
     public ConsoleUi(boolean interactive, boolean verbose) {
         this.interactive = interactive;
@@ -43,8 +43,8 @@ public final class ConsoleUi implements UserInterface {
 
     @Override
     public void phase(String message, boolean indeterminate) {
-        lastPercent = -1;
         lastProgress = "";
+        lastStats = "";
         System.out.println();
         System.out.println("== " + message + " ==");
     }
@@ -57,22 +57,28 @@ public final class ConsoleUi implements UserInterface {
         String text;
         if (total > 0) {
             int percent = (int) Math.min(100L, Math.max(0L, done * 100L / total));
-            if (percent == lastPercent) {
-                return;
-            }
-            lastPercent = percent;
             text = percent + "% (" + done + "/" + total + ")";
         } else {
             text = done + " 字节";
         }
-        if (detail != null && !detail.isEmpty()) {
-            text = text + " " + detail;
+        if (!lastStats.isEmpty()) {
+            text = text + " " + lastStats;
         }
+        if (detail != null && !detail.isEmpty()) {
+            text = text + " | " + detail;
+        }
+        // 按完整文本去重: 下载期间文件数不变但速度会变, 不能只按百分比去重
         if (text.equals(lastProgress)) {
             return;
         }
         lastProgress = text;
         System.out.println(text);
+    }
+
+    @Override
+    public void stats(String text) {
+        // 命令行没有独立状态栏, 缓存后在 progress 时并入进度行
+        lastStats = text == null ? "" : text;
     }
 
     @Override
