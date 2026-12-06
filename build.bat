@@ -8,7 +8,14 @@ mkdir build\classes
 mkdir dist
 
 dir /s /b src\main\java\*.java > build\sources.txt
-javac --release 8 -encoding UTF-8 -Xlint:-options -d build\classes @build\sources.txt
+
+rem JDK 8 的 javac 没有 --release 参数, 9+ 用 --release 将 API 与字节码一起锁定到 Java 8
+set JAVAC_RELEASE=--release 8
+for /f "tokens=2" %%v in ('javac -version 2^>^&1') do (
+  echo %%v | findstr /r "^1\.8\." >nul
+  if not errorlevel 1 set JAVAC_RELEASE=-source 8 -target 8
+)
+javac %JAVAC_RELEASE% -encoding UTF-8 -Xlint:-options -d build\classes @build\sources.txt
 if errorlevel 1 exit /b 1
 
 if exist src\main\resources (

@@ -11,7 +11,15 @@ if [ -z "$SOURCES" ]; then
   exit 1
 fi
 
-javac --release 8 -encoding UTF-8 -Xlint:-options -d build/classes $SOURCES
+# JDK 8 的 javac 没有 --release 参数, 9+ 用 --release 将 API 与字节码一起锁定到 Java 8
+if javac -version 2>&1 | grep -Eq '(^| )javac (1\.8|8)\.'; then
+  JAVAC_RELEASE="-source 8 -target 8"
+else
+  JAVAC_RELEASE="--release 8"
+fi
+
+# shellcheck disable=SC2086
+javac $JAVAC_RELEASE -encoding UTF-8 -Xlint:-options -d build/classes $SOURCES
 
 if [ -d src/main/resources ]; then
   cp -R src/main/resources/. build/classes/ 2>/dev/null || true

@@ -106,6 +106,22 @@ public final class ArgumentParser {
                     throw new UsageException("--timeout 必须在 1 到 3600 秒之间");
                 }
                 options.timeoutSeconds = seconds;
+            } else if ("--threads".equals(name) || "-j".equals(name)) {
+                String value = value(name, inlineValue, args, ++i);
+                if (inlineValue != null) {
+                    i--;
+                }
+                int parsed;
+                try {
+                    parsed = Integer.parseInt(value.trim());
+                } catch (NumberFormatException e) {
+                    throw new UsageException("--threads 需要整数: " + value);
+                }
+                if (parsed < 1 || parsed > icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.MAX_THREADS) {
+                    throw new UsageException("--threads 必须在 1 到 "
+                            + icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.MAX_THREADS + " 之间");
+                }
+                options.threads = parsed;
             } else {
                 throw new UsageException("未知选项: " + arg);
             }
@@ -181,6 +197,8 @@ public final class ArgumentParser {
                 + "      --no-prune          不删除整合包中已移除的旧模组\n"
                 + "      --dry-run           只显示计划, 不实际修改文件\n"
                 + "      --timeout <秒>      网络超时时间, 默认 30\n"
+                + "  -j, --threads <数量>  并行下载线程数, 默认 "
+                + icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.DEFAULT_THREADS + "\n"
                 + "  -v, --verbose           输出详细日志\n"
                 + "  -h, --help              显示帮助\n"
                 + "  -V, --version           显示版本\n"

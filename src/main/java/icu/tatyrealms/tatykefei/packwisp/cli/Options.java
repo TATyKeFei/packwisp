@@ -24,4 +24,5 @@ public final class Options {
     public boolean help;
     public boolean version;
     public int timeoutSeconds = 30;
+    public int threads = icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.DEFAULT_THREADS;
 }

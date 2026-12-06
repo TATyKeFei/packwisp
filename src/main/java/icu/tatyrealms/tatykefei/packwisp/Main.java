@@ -65,6 +65,7 @@ public final class Main {
             config.configureOptions = options.configureOptions;
             config.assumeYes = options.yes;
             config.verbose = options.verbose;
+            config.threads = options.threads;
 
             Updater updater = new Updater(context.packSource, context.gameDir,
                     config, ui, httpConfig);

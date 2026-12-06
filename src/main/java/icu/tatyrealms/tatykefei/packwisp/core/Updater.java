@@ -28,6 +28,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 更新主流程
@@ -452,73 +459,160 @@ public final class Updater {
     }
 
     private void runDownloads(List<PlannedFile> downloads, State newState, UpdateSummary summary)
-            throws CancelledException {
+            throws CancelledException, PackwispException {
         if (downloads.isEmpty()) {
             return;
         }
         ui.phase("正在下载文件", false);
         int total = downloads.size();
-        int completed = 0;
-        for (final PlannedFile file : downloads) {
-            cancellation.check();
-            if (file.sourceError != null) {
-                summary.errors.add(file.name + ": " + file.sourceError);
-                Log.error("无法准备下载 " + file.name + ": " + file.sourceError, null);
-                completed++;
-                ui.progress(completed, total, file.name + " 失败");
-                continue;
-            }
-            final int fileNumber = completed + 1;
-            Path destination;
-            try {
-                destination = PathUtil.resolveGamePath(gameDir, file.dest);
-            } catch (PackwispException e) {
-                summary.errors.add(file.name + ": " + e.getMessage());
-                completed++;
-                continue;
-            }
-            Downloader.Listener listener = new Downloader.Listener() {
-                @Override
-                public void onProgress(long downloaded, long expected) {
-                    String percent;
-                    if (expected > 0) {
-                        long value = Math.min(100L, downloaded * 100L / expected);
-                        percent = " " + value + "%";
-                    } else {
-                        percent = " " + IoUtil.humanBytes(downloaded);
+        int threads = Math.max(1, Math.min(config.threads, total));
+        if (threads > 1) {
+            Log.info("并行下载: " + threads + " 个线程, 共 " + total + " 个文件");
+        }
+        AtomicInteger completed = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(threads,
+                new DownloadThreadFactory("packwisp-dl"));
+        try {
+            List<Future<DownloadOutcome>> futures = new ArrayList<Future<DownloadOutcome>>();
+            for (int index = 0; index < downloads.size(); index++) {
+                final PlannedFile file = downloads.get(index);
+                final int fileNumber = index + 1;
+                futures.add(pool.submit(new Callable<DownloadOutcome>() {
+                    @Override
+                    public DownloadOutcome call() throws Exception {
+                        return downloadOne(file, fileNumber, total, completed);
                     }
-                    ui.progress(fileNumber - 1, total,
-                            "(" + fileNumber + "/" + total + ") " + file.name + percent);
-                }
-
-                @Override
-                public void onLog(String message) {
-                    ui.log(message);
-                }
-            };
-            Downloader downloader = new Downloader(httpConfig, cancellation, listener);
-            try {
-                Downloader.Result result = downloader.download(destination, file.resources,
-                        file.hash, file.name);
-                InstalledFile entry = new InstalledFile();
-                entry.hashFormat = file.hash.format().id();
-                entry.hash = result.hash();
-                entry.metaPath = file.metaPath;
-                entry.optional = file.optional;
-                entry.enabled = true;
-                entry.preserve = file.preserve;
-                entry.size = result.bytes();
-                newState.files.put(file.dest, entry);
-                summary.downloadedFiles++;
-                summary.downloadedBytes += result.bytes();
-                Log.info("下载完成 " + file.dest + " (" + IoUtil.humanBytes(result.bytes()) + ")");
-            } catch (PackwispException e) {
-                summary.errors.add(file.name + ": " + e.getMessage());
-                Log.error("下载失败 " + file.name, e);
-                ui.log("失败: " + file.name + " - " + e.getMessage());
+                }));
             }
-            completed++;
-            ui.progress(completed, total, "(" + completed + "/" + total + ") 完成");
+            for (int index = 0; index < futures.size(); index++) {
+                DownloadOutcome outcome;
+                try {
+                    outcome = futures.get(index).get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new CancelledException();
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    if (cause instanceof CancelledException) {
+                        throw (CancelledException) cause;
+                    }
+                    if (cause instanceof RuntimeException) {
+                        throw (RuntimeException) cause;
+                    }
+                    throw new PackwispException("下载线程异常: " + cause, cause);
+                }
+                PlannedFile file = downloads.get(index);
+                if (outcome.error != null) {
+                    summary.errors.add(file.name + ": " + outcome.error);
+                    Log.error("下载失败 " + file.name, null);
+                    ui.log("失败: " + file.name + " - " + outcome.error);
+                } else {
+                    newState.files.put(file.dest, outcome.file);
+                    summary.downloadedFiles++;
+                    summary.downloadedBytes += outcome.bytes;
+                    Log.info("下载完成 " + file.dest + " (" + IoUtil.humanBytes(outcome.bytes) + ")");
+                }
+                int done = completed.incrementAndGet();
+                ui.progress(done, total, "(" + done + "/" + total + ") 完成");
+            }
+        } finally {
+            // 中断在途任务并回收线程, 保证取消或异常退出时 JVM 能正常结束
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * 在下载线程中执行单个文件, 返回成功结果或错误信息
+     */
+    private DownloadOutcome downloadOne(PlannedFile file, int fileNumber, int total,
+                                        AtomicInteger completed) throws CancelledException {
+        if (file.sourceError != null) {
+            ui.progress(completed.get(), total, file.name + " 失败");
+            return DownloadOutcome.failure(file.name + ": " + file.sourceError);
+        }
+        Path destination;
+        try {
+            destination = PathUtil.resolveGamePath(gameDir, file.dest);
+        } catch (PackwispException e) {
+            return DownloadOutcome.failure(e.getMessage());
+        }
+        Downloader.Listener listener = new Downloader.Listener() {
+            @Override
+            public void onProgress(long downloaded, long expected) {
+                String percent;
+                if (expected > 0) {
+                    long value = Math.min(100L, downloaded * 100L / expected);
+                    percent = " " + value + "%";
+                } else {
+                    percent = " " + IoUtil.humanBytes(downloaded);
+                }
+                ui.progress(completed.get(), total,
+                        "(" + fileNumber + "/" + total + ") " + file.name + percent);
+            }
+
+            @Override
+            public void onLog(String message) {
+                ui.log(message);
+            }
+        };
+        Downloader downloader = new Downloader(httpConfig, cancellation, listener);
+        try {
+            Downloader.Result result = downloader.download(destination, file.resources,
+                    file.hash, file.name);
+            InstalledFile entry = new InstalledFile();
+            entry.hashFormat = file.hash.format().id();
+            entry.hash = result.hash();
+            entry.metaPath = file.metaPath;
+            entry.optional = file.optional;
+            entry.enabled = true;
+            entry.preserve = file.preserve;
+            entry.size = result.bytes();
+            return DownloadOutcome.success(entry, result.bytes());
+        } catch (PackwispException e) {
+            return DownloadOutcome.failure(e.getMessage());
+        }
+    }
+
+    /**
+     * 单个文件的下载结果, 由下载线程产生, 在主线程回收
+     */
+    private static final class DownloadOutcome {
+        private final InstalledFile file;
+        private final long bytes;
+        private final String error;
+
+        private DownloadOutcome(InstalledFile file, long bytes, String error) {
+            this.file = file;
+            this.bytes = bytes;
+            this.error = error;
+        }
+
+        private static DownloadOutcome success(InstalledFile file, long bytes) {
+            return new DownloadOutcome(file, bytes, null);
+        }
+
+        private static DownloadOutcome failure(String error) {
+            return new DownloadOutcome(null, 0L, error);
+        }
+    }
+
+    /**
+     * daemon 命名的下载线程工厂
+     */
+    private static final class DownloadThreadFactory implements ThreadFactory {
+        private final String prefix;
+        private final AtomicInteger counter = new AtomicInteger();
+
+        private DownloadThreadFactory(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, prefix + "-" + counter.incrementAndGet());
+            // daemon 线程保证异常或取消退出时 JVM 能正常结束
+            thread.setDaemon(true);
+            return thread;
         }
     }
 
