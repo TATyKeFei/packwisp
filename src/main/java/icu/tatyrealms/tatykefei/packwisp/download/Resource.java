@@ -38,10 +38,16 @@ public abstract class Resource {
     public static final class Opened {
         private final InputStream input;
         private final boolean resumed;
+        private final String url;
 
         public Opened(InputStream input, boolean resumed) {
+            this(input, resumed, null);
+        }
+
+        Opened(InputStream input, boolean resumed, String url) {
             this.input = input;
             this.resumed = resumed;
+            this.url = url;
         }
 
         public InputStream input() {
@@ -50,6 +56,10 @@ public abstract class Resource {
 
         public boolean resumed() {
             return resumed;
+        }
+
+        public String url() {
+            return url;
         }
     }
 }

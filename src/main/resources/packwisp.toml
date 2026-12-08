@@ -1,0 +1,15 @@
+# 示例配置
+# 用 --connfig ./packwisp.toml 使用配置文件，也可以用http从网络获取配置文件
+# 删除行首注释 # 以启用对应配置
+
+# pack = "https://example.com/modpack/pack.toml"
+# game-dir = "./minecraft"
+# side = "client"
+# threads = 16
+# timeout = 30
+# keep-backups = 2
+# no-gui = false
+# yes = false
+# no-prune = false
+# no-backup = false
+# verbose = false

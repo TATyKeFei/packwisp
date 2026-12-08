@@ -47,7 +47,11 @@ public final class Http {
             if (cancellation != null) {
                 cancellation.check();
             }
-            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection();
+            URL request = new URL(current);
+            if (!HttpUrls.isHttpUrl(current)) {
+                throw new IOException("只支持 HTTP/HTTPS 请求和重定向: " + current);
+            }
+            HttpURLConnection connection = (HttpURLConnection) request.openConnection();
             connection.setConnectTimeout(config.connectTimeoutMillis());
             connection.setReadTimeout(config.readTimeoutMillis());
             connection.setInstanceFollowRedirects(false);
@@ -59,14 +63,20 @@ public final class Http {
                 connection.setRequestProperty("Range", "bytes=" + offset + "-");
             }
 
-            int code = connection.getResponseCode();
+            int code;
+            try {
+                code = connection.getResponseCode();
+            } catch (IOException e) {
+                connection.disconnect();
+                throw e;
+            }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = connection.getHeaderField("Location");
                 connection.disconnect();
                 if (location == null || location.isEmpty()) {
                     throw new IOException("服务器返回重定向但没有 Location: " + current);
                 }
-                current = new URL(new URL(current), location).toString();
+                current = new URL(request, location).toString();
                 continue;
             }
             if (code == 416) {
@@ -79,9 +89,13 @@ public final class Http {
                 connection.disconnect();
                 throw new HttpStatusException(code, current, detail);
             }
-            InputStream raw = connection.getInputStream();
-            // 206 表示服务器接受 Range; 200 表示返回完整内容, 调用方需丢弃断点
-            return new Resource.Opened(new ConnectionInputStream(raw, connection), code == 206);
+            try {
+                InputStream raw = connection.getInputStream();
+                return new Resource.Opened(new ConnectionInputStream(raw, connection), code == 206, current);
+            } catch (IOException e) {
+                connection.disconnect();
+                throw e;
+            }
         }
         throw new IOException("重定向次数过多: " + url);
     }

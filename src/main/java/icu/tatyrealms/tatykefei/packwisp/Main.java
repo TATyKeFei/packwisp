@@ -1,6 +1,7 @@
 package icu.tatyrealms.tatykefei.packwisp;
 
 import icu.tatyrealms.tatykefei.packwisp.cli.ArgumentParser;
+import icu.tatyrealms.tatykefei.packwisp.cli.ConfigFile;
 import icu.tatyrealms.tatykefei.packwisp.cli.Options;
 import icu.tatyrealms.tatykefei.packwisp.cli.RunContext;
 import icu.tatyrealms.tatykefei.packwisp.cli.RunResolver;
@@ -17,13 +18,10 @@ import icu.tatyrealms.tatykefei.packwisp.update.Updater;
 import icu.tatyrealms.tatykefei.packwisp.util.CancelledException;
 import icu.tatyrealms.tatykefei.packwisp.util.Log;
 import icu.tatyrealms.tatykefei.packwisp.util.PackwispException;
-import icu.tatyrealms.tatykefei.packwisp.util.PathUtil;
 import icu.tatyrealms.tatykefei.packwisp.util.Version;
 
 import java.awt.GraphicsEnvironment;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 
 /**
  * Packwisp 入口
@@ -55,6 +53,15 @@ public final class Main {
             System.out.println("Packwisp " + Version.VERSION);
             return Options.EXIT_OK;
         }
+        try {
+            options = ConfigFile.load(args, options);
+        } catch (UsageException e) {
+            System.err.println(e.getMessage());
+            return Options.EXIT_USAGE;
+        } catch (CancelledException e) {
+            System.err.println("更新已取消");
+            return Options.EXIT_CANCELLED;
+        }
         if (options.rollback) {
             return rollback(options);
         }
@@ -85,6 +92,10 @@ public final class Main {
                 }
                 return Options.EXIT_CANCELLED;
             } catch (PackwispException e) {
+                if (options.configGenerated && e instanceof RunResolver.MissingPackSourceException) {
+                    System.out.println("请在生成的 packwisp.toml 中填写 pack 后重新启动。");
+                    return Options.EXIT_OK;
+                }
                 Log.error("更新失败", e);
                 if (started) {
                     ui.show();
@@ -113,7 +124,7 @@ public final class Main {
      * 回滚到最近一次更新前的备份
      */
     private static int rollback(Options options) {
-        Path gameDir = rollbackGameDir(options);
+        Path gameDir = RunResolver.rollbackGameDir(options);
         try (GameDirectoryLock lock = GameDirectoryLock.acquire(gameDir)) {
             Log.init(gameDir, options.verbose);
             BackupManager.RollbackResult result = new BackupManager(gameDir).rollback();
@@ -137,27 +148,6 @@ public final class Main {
         } finally {
             Log.close();
         }
-    }
-
-    private static Path rollbackGameDir(Options options) {
-        if (options.gameDir != null) {
-            return options.gameDir.toAbsolutePath().normalize();
-        }
-        if (options.positional != null) {
-            String value = ArgumentParser.expandUser(options.positional.trim());
-            String lower = value.toLowerCase();
-            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-                try {
-                    Path path = Paths.get(value).toAbsolutePath().normalize();
-                    if (Files.isDirectory(path)) {
-                        return path;
-                    }
-                } catch (RuntimeException ignored) {
-                    // 非法路径按当前目录处理
-                }
-            }
-        }
-        return PathUtil.currentDirectory();
     }
 
     private static UpdateConfig buildConfig(Options options) {

@@ -99,12 +99,31 @@ curl -I http://<服务器地址>:8080/pack.toml
 
 ### 其他方式还在想着没啥思路
 
+# 配置文件
+
+启动时默认读取工作目录中的 `packwisp.toml`。首次正常启动会在该目录生成一份带注释的示例。有命令行或已保存的整合包来源时继续更新，否则提示填写 `pack` 后退出
+
+`--help`、`--version`、`--dry-run`、`--rollback` 和显式 `--config` 会跳过示例生成
+
+```toml
+pack = "https://example.com/modpack/pack.toml"
+game-dir = "./minecraft"
+threads = 8
+no-gui = true
+```
+
+```sh
+java -jar packwisp.jar --config ./launcher/packwisp.toml
+java -jar packwisp.jar --config https://example.com/launcher/packwisp.toml
+```
+
 # 选项
 
 > 这些选项都是可选的不是必须的
 
 | 选项             | 参数             | 用途                        |
 | :---             | :---             | :---                        |
+| `--config`       | 路径或 URL       | 读取本地或 HTTP/HTTPS 配置                                          |
 | `--no-gui`       |                  | 使用命令行界面                                                    |
 | `--version`、`-V` |                 | 查看版本号                                                        |
 | `--verbose`、`-v` |                 | 输出详细日志                                                      |

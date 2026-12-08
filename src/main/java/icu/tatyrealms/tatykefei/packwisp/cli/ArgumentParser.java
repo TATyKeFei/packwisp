@@ -5,6 +5,7 @@ import icu.tatyrealms.tatykefei.packwisp.util.Version;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Locale;
 
 /**
  * 命令行参数解析
@@ -14,7 +15,10 @@ public final class ArgumentParser {
     }
 
     public static Options parse(String[] args) throws UsageException {
-        Options options = new Options();
+        return parse(args, new Options());
+    }
+
+    static Options parse(String[] args, Options options) throws UsageException {
         boolean endOfOptions = false;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -47,23 +51,27 @@ public final class ArgumentParser {
             } else if ("--version".equals(name) || "-V".equals(name)) {
                 options.version = true;
             } else if ("--no-gui".equals(name)) {
-                rejectInlineValue(name, inlineValue);
-                options.noGui = true;
+                options.noGui = flagValue(name, inlineValue);
             } else if ("--yes".equals(name) || "-y".equals(name)) {
-                rejectInlineValue(name, inlineValue);
-                options.yes = true;
+                options.yes = flagValue(name, inlineValue);
             } else if ("--configure-options".equals(name)) {
                 rejectInlineValue(name, inlineValue);
                 options.configureOptions = true;
             } else if ("--no-prune".equals(name)) {
-                rejectInlineValue(name, inlineValue);
-                options.noPrune = true;
+                options.noPrune = flagValue(name, inlineValue);
             } else if ("--dry-run".equals(name)) {
                 rejectInlineValue(name, inlineValue);
                 options.dryRun = true;
             } else if ("--verbose".equals(name) || "-v".equals(name)) {
-                rejectInlineValue(name, inlineValue);
-                options.verbose = true;
+                options.verbose = flagValue(name, inlineValue);
+            } else if ("--config".equals(name)) {
+                if (options.configLocation != null) {
+                    throw new UsageException("不能多次指定 --config");
+                }
+                options.configLocation = value(name, inlineValue, args, ++i);
+                if (inlineValue != null) {
+                    i--;
+                }
             } else if ("--pack".equals(name) || "-p".equals(name)) {
                 if (options.packArgument != null) {
                     throw new UsageException("不能多次指定 --pack");
@@ -86,46 +94,21 @@ public final class ArgumentParser {
                 if (inlineValue != null) {
                     i--;
                 }
-                String normalized = value.trim().toLowerCase();
-                if (!"client".equals(normalized) && !"server".equals(normalized)
-                        && !"both".equals(normalized)) {
-                    throw new UsageException("--side 只能是 client, server 或 both: " + value);
-                }
-                options.side = normalized;
+                options.side = side(value);
             } else if ("--timeout".equals(name)) {
                 String value = value(name, inlineValue, args, ++i);
                 if (inlineValue != null) {
                     i--;
                 }
-                int seconds;
-                try {
-                    seconds = Integer.parseInt(value.trim());
-                } catch (NumberFormatException e) {
-                    throw new UsageException("--timeout 需要整数秒: " + value);
-                }
-                if (seconds < 1 || seconds > 3600) {
-                    throw new UsageException("--timeout 必须在 1 到 3600 秒之间");
-                }
-                options.timeoutSeconds = seconds;
+                options.timeoutSeconds = boundedInteger("timeout", value, 3600);
             } else if ("--threads".equals(name) || "-j".equals(name)) {
                 String value = value(name, inlineValue, args, ++i);
                 if (inlineValue != null) {
                     i--;
                 }
-                int parsed;
-                try {
-                    parsed = Integer.parseInt(value.trim());
-                } catch (NumberFormatException e) {
-                    throw new UsageException("--threads 需要整数: " + value);
-                }
-                if (parsed < 1 || parsed > UpdateConfig.MAX_THREADS) {
-                    throw new UsageException("--threads 必须在 1 到 "
-                            + UpdateConfig.MAX_THREADS + " 之间");
-                }
-                options.threads = parsed;
+                options.threads = boundedInteger("threads", value, UpdateConfig.MAX_THREADS);
             } else if ("--no-backup".equals(name)) {
-                rejectInlineValue(name, inlineValue);
-                options.noBackup = true;
+                options.noBackup = flagValue(name, inlineValue);
             } else if ("--rollback".equals(name)) {
                 rejectInlineValue(name, inlineValue);
                 options.rollback = true;
@@ -134,16 +117,7 @@ public final class ArgumentParser {
                 if (inlineValue != null) {
                     i--;
                 }
-                int parsed;
-                try {
-                    parsed = Integer.parseInt(value.trim());
-                } catch (NumberFormatException e) {
-                    throw new UsageException("--keep-backups 需要整数: " + value);
-                }
-                if (parsed < 1 || parsed > 50) {
-                    throw new UsageException("--keep-backups 必须在 1 到 50 之间");
-                }
-                options.keepBackups = parsed;
+                options.keepBackups = boundedInteger("keep-backups", value, 50);
             } else {
                 throw new UsageException("未知选项: " + arg);
             }
@@ -181,12 +155,47 @@ public final class ArgumentParser {
         }
     }
 
+    private static boolean flagValue(String option, String inlineValue) throws UsageException {
+        if (inlineValue == null || "true".equals(inlineValue)) {
+            return true;
+        }
+        if ("false".equals(inlineValue)) {
+            return false;
+        }
+        throw new UsageException(option + " 只能使用 true 或 false");
+    }
+
+    static String side(String value) throws UsageException {
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        if (!"client".equals(normalized) && !"server".equals(normalized) && !"both".equals(normalized)) {
+            throw new UsageException("side 只能是 client, server 或 both: " + value);
+        }
+        return normalized;
+    }
+
+    static int boundedInteger(String key, String value, int max) throws UsageException {
+        long number;
+        try {
+            number = Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            throw new UsageException(key + " 需要整数: " + value);
+        }
+        if (number < 1 || number > max) {
+            throw new UsageException(key + " 必须在 1 到 " + max + " 之间");
+        }
+        return (int) number;
+    }
+
     private static Path toPath(String value) throws UsageException {
         String expanded = expandUser(value.trim());
         if (expanded.isEmpty()) {
             throw new UsageException("路径不能为空");
         }
-        return Paths.get(expanded);
+        try {
+            return Paths.get(expanded);
+        } catch (IllegalArgumentException e) {
+            throw new UsageException("路径格式不正确: " + value);
+        }
     }
 
     public static String expandUser(String value) {
@@ -206,6 +215,7 @@ public final class ArgumentParser {
         return "Packwisp " + Version.VERSION + " - packwiz 整合包自动更新器\n"
                 + "\n"
                 + "用法:\n"
+                + "  java -jar packwisp.jar [--config <路径或 URL>] [选项]\n"
                 + "  java -jar packwisp.jar <整合包地址或游戏目录> [选项]\n"
                 + "  java -jar packwisp.jar --pack <整合包地址> --game-dir <游戏目录> [选项]\n"
                 + "\n"
@@ -213,6 +223,7 @@ public final class ArgumentParser {
                 + "  <路径>                  pack.toml 地址, 整合包目录, 或游戏目录\n"
                 + "\n"
                 + "选项:\n"
+                + "      --config <路径或 URL>  读取本地或 HTTP/HTTPS 配置, 默认当前目录的 packwisp.toml\n"
                 + "  -p, --pack <地址>       明确指定整合包来源, 支持 HTTP/HTTPS 地址和本地路径\n"
                 + "  -g, --game-dir <目录>   游戏目录, 默认为当前目录\n"
                 + "  -s, --side <端>         安装端: client, server 或 both (默认 client)\n"
@@ -231,7 +242,10 @@ public final class ArgumentParser {
                 + "  -h, --help              显示帮助\n"
                 + "  -V, --version           显示版本\n"
                 + "\n"
+                + "显式参数覆盖配置。可配置的布尔开关支持 =true 或 =false。\n"
+                + "\n"
                 + "示例:\n"
+                + "  java -jar packwisp.jar --config https://example.com/packwisp.toml\n"
                 + "  java -jar packwisp.jar https://example.com/pack/pack.toml -g ~/.minecraft\n"
                 + "  java -jar packwisp.jar ~/Documents/my-pack -g ~/.minecraft\n"
                 + "  java -jar packwisp.jar ~/.minecraft\n";

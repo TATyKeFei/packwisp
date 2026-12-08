@@ -16,6 +16,10 @@ public final class Options {
     public String positional;
     public String packArgument;
     public Path gameDir;
+    String configLocation;
+    String configuredPack;
+    Path configuredGameDir;
+    public boolean configGenerated;
     public String side = "client";
     public boolean noGui;
     public boolean yes;
