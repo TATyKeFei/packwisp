@@ -1,7 +1,7 @@
 package icu.tatyrealms.tatykefei.packwisp.ui;
 
-import icu.tatyrealms.tatykefei.packwisp.core.OptionalMod;
-import icu.tatyrealms.tatykefei.packwisp.core.UpdateSummary;
+import icu.tatyrealms.tatykefei.packwisp.update.OptionalMod;
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateSummary;
 import icu.tatyrealms.tatykefei.packwisp.util.CancelledException;
 import icu.tatyrealms.tatykefei.packwisp.util.IoUtil;
 import icu.tatyrealms.tatykefei.packwisp.util.Version;
@@ -182,7 +182,7 @@ public final class ConsoleUi implements UserInterface {
     public void fail(UpdateSummary summary) {
         System.out.println();
         printSummary(summary);
-        System.out.println("更新完成, 但有 " + summary.errors.size() + " 个错误");
+        System.out.println("更新失败, 共 " + summary.errors.size() + " 个错误");
         for (String error : summary.errors) {
             System.out.println("  - " + error);
         }
@@ -194,6 +194,59 @@ public final class ConsoleUi implements UserInterface {
         System.out.println("错误: " + message);
         if (error != null && verbose) {
             error.printStackTrace(System.out);
+        }
+    }
+
+    @Override
+    public boolean supportsFailureAction() {
+        return interactive;
+    }
+
+    @Override
+    public FailureAction onDownloadFailure(UpdateSummary summary) {
+        if (!interactive) {
+            return FailureAction.ABORT;
+        }
+        System.out.println();
+        System.out.println("更新失败, 共 " + summary.errors.size() + " 个错误:");
+        int limit = Math.min(summary.errors.size(), 10);
+        for (int i = 0; i < limit; i++) {
+            System.out.println("  - " + summary.errors.get(i));
+        }
+        if (summary.errors.size() > limit) {
+            System.out.println("  ... 共 " + summary.errors.size() + " 个错误");
+        }
+        System.out.print(summary.rollbackAvailable
+                ? "请选择: [r] 重试  [b] 回滚到更新前  [其他] 退出: "
+                : "请选择: [r] 重试  [其他] 退出: ");
+        System.out.flush();
+        try {
+            String line = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).readLine();
+            if (line == null) {
+                return FailureAction.ABORT;
+            }
+            String value = line.trim().toLowerCase();
+            if (value.equals("r") || value.equals("retry") || value.equals("重试")) {
+                return FailureAction.RETRY;
+            }
+            if (summary.rollbackAvailable && (value.equals("b") || value.equals("back")
+                    || value.equals("rollback") || value.equals("回滚"))) {
+                return FailureAction.ROLLBACK;
+            }
+        } catch (IOException e) {
+            return FailureAction.ABORT;
+        }
+        return FailureAction.ABORT;
+    }
+
+    @Override
+    public void rolledBack(UpdateSummary summary) {
+        System.out.println();
+        System.out.println("已回滚到更新前的状态");
+        if (summary.rolledBackFiles > 0) {
+            System.out.println("恢复了 " + summary.rolledBackFiles + " 个旧文件"
+                    + (summary.rolledBackRemoved > 0
+                    ? ", 清理了 " + summary.rolledBackRemoved + " 个新增文件" : ""));
         }
     }
 

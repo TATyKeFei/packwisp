@@ -1,11 +1,11 @@
 package icu.tatyrealms.tatykefei.packwisp.cli;
 
-import icu.tatyrealms.tatykefei.packwisp.core.PackSource;
-import icu.tatyrealms.tatykefei.packwisp.core.PackSourceFactory;
-import icu.tatyrealms.tatykefei.packwisp.core.State;
-import icu.tatyrealms.tatykefei.packwisp.core.StateStore;
-import icu.tatyrealms.tatykefei.packwisp.net.HttpConfig;
-import icu.tatyrealms.tatykefei.packwisp.net.HttpUrls;
+import icu.tatyrealms.tatykefei.packwisp.download.HttpConfig;
+import icu.tatyrealms.tatykefei.packwisp.download.HttpUrls;
+import icu.tatyrealms.tatykefei.packwisp.pack.source.PackSource;
+import icu.tatyrealms.tatykefei.packwisp.pack.source.PackSourceFactory;
+import icu.tatyrealms.tatykefei.packwisp.state.State;
+import icu.tatyrealms.tatykefei.packwisp.state.StateStore;
 import icu.tatyrealms.tatykefei.packwisp.util.PackwispException;
 import icu.tatyrealms.tatykefei.packwisp.util.PathUtil;
 

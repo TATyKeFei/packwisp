@@ -1,6 +1,6 @@
 package icu.tatyrealms.tatykefei.packwisp.cli;
 
-import icu.tatyrealms.tatykefei.packwisp.core.PackSource;
+import icu.tatyrealms.tatykefei.packwisp.pack.source.PackSource;
 
 import java.nio.file.Path;
 

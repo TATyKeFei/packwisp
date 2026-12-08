@@ -1,6 +1,6 @@
 package icu.tatyrealms.tatykefei.packwisp.ui;
 
-import icu.tatyrealms.tatykefei.packwisp.core.OptionalMod;
+import icu.tatyrealms.tatykefei.packwisp.update.OptionalMod;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;

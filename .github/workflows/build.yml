@@ -33,7 +33,7 @@ jobs:
           java-version: ${{ matrix.java }}
 
       - name: Build
-        run: ./build.sh
+        run: ./scripts/build.sh
 
       - name: Verify jar
         run: |

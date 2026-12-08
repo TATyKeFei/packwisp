@@ -3,11 +3,37 @@ package icu.tatyrealms.tatykefei.packwisp.util;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 public final class IoUtil {
     private static final int BUFFER_SIZE = 32 * 1024;
 
     private IoUtil() {
+    }
+
+    public static void replace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    public static void copyReplacing(Path source, Path target) throws IOException {
+        Path parent = target.getParent();
+        Files.createDirectories(parent);
+        Path temp = Files.createTempFile(parent, ".packwisp-", ".tmp");
+        try {
+            Files.copy(source, temp, LinkOption.NOFOLLOW_LINKS,
+                    StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
+            replace(temp, target);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     public static byte[] readAll(InputStream input, int maxBytes, Cancellation cancellation)

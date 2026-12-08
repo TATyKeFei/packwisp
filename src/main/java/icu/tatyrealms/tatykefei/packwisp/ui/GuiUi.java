@@ -1,7 +1,7 @@
 package icu.tatyrealms.tatykefei.packwisp.ui;
 
-import icu.tatyrealms.tatykefei.packwisp.core.OptionalMod;
-import icu.tatyrealms.tatykefei.packwisp.core.UpdateSummary;
+import icu.tatyrealms.tatykefei.packwisp.update.OptionalMod;
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateSummary;
 import icu.tatyrealms.tatykefei.packwisp.util.CancelledException;
 import icu.tatyrealms.tatykefei.packwisp.util.IoUtil;
 
@@ -43,8 +43,11 @@ public final class GuiUi implements UserInterface {
     private final JLabel statsLabel;
     private final JButton cancelButton;
     private final JTextArea logArea;
+    private String packName;
+    private volatile boolean shown;
     private volatile boolean cancelled;
     private volatile boolean finished;
+    private volatile boolean failurePrompted;
 
     public GuiUi() {
         installLookAndFeel();
@@ -122,8 +125,6 @@ public final class GuiUi implements UserInterface {
                 }
             }
         });
-        frame.pack();
-        frame.setLocationRelativeTo(null);
     }
 
     private static void installLookAndFeel() {
@@ -139,11 +140,25 @@ public final class GuiUi implements UserInterface {
 
     @Override
     public void start() {
-        runOnEdt(() -> frame.setVisible(true));
+        show();
+    }
+
+    @Override
+    public void show() {
+        if (!shown) {
+            runOnEdt(() -> {
+                frame.pack();
+                frame.setLocationRelativeTo(null);
+                frame.setVisible(true);
+            });
+            shown = true;
+            setPackName(packName);
+        }
     }
 
     @Override
     public void setPackName(final String packName) {
+        this.packName = packName;
         if (packName == null || packName.trim().isEmpty()) {
             return;
         }
@@ -239,6 +254,9 @@ public final class GuiUi implements UserInterface {
 
     @Override
     public void success(final UpdateSummary summary) {
+        if (!shown) {
+            return;
+        }
         runLater(() -> {
             finished = true;
             phaseLabel.setText(summary.dryRun ? "试运行完成" : (summary.hasChanges() ? "更新完成" : "已是最新"));
@@ -273,21 +291,97 @@ public final class GuiUi implements UserInterface {
     public void fail(final UpdateSummary summary) {
         runLater(() -> {
             finished = true;
-            phaseLabel.setText("更新完成, 但有错误");
+            phaseLabel.setText("更新失败");
             progressBar.setIndeterminate(false);
-            progressBar.setString("完成, 有错误");
+            progressBar.setString("失败");
             appendSummary(summary);
             cancelButton.setText("关闭");
             cancelButton.setEnabled(true);
         });
-        StringBuilder text = new StringBuilder();
-        if (summary != null) {
-            for (String error : summary.errors) {
-                text.append("- ").append(error).append('\n');
+        if (!failurePrompted) {
+            StringBuilder text = new StringBuilder();
+            if (summary != null) {
+                for (String error : summary.errors) {
+                    text.append("- ").append(error).append('\n');
+                }
             }
+            showMessageLater("更新失败\n日志文件位于 .packwisp/packwisp.log",
+                    text.toString(), JOptionPane.WARNING_MESSAGE);
         }
-        showMessageLater("更新完成, 但有一些文件没有处理成功\n日志文件位于 .packwisp/packwisp.log",
-                text.toString(), JOptionPane.WARNING_MESSAGE);
+        runLater(() -> frame.dispose());
+    }
+
+    @Override
+    public boolean supportsFailureAction() {
+        return true;
+    }
+
+    @Override
+    public FailureAction onDownloadFailure(final UpdateSummary summary) throws CancelledException {
+        final FailureAction[] holder = new FailureAction[1];
+        try {
+            // 对话框需要在 EDT 上创建, 用 invokeAndWait 等待用户选择
+            SwingUtilities.invokeAndWait(() -> {
+                StringBuilder detail = new StringBuilder();
+                int limit = Math.min(summary.errors.size(), 10);
+                for (int i = 0; i < limit; i++) {
+                    detail.append("- ").append(summary.errors.get(i)).append('\n');
+                }
+                if (summary.errors.size() > limit) {
+                    detail.append("... 共 ").append(summary.errors.size()).append(" 个错误\n");
+                }
+                JTextArea area = new JTextArea(detail.toString(), 10, 56);
+                area.setEditable(false);
+                area.setLineWrap(true);
+                area.setWrapStyleWord(true);
+                area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+                Object[] options = summary.rollbackAvailable
+                        ? new Object[]{"重试", "回滚到更新前", "退出"} : new Object[]{"重试", "退出"};
+                int choice = JOptionPane.showOptionDialog(frame,
+                        new Object[]{"更新失败。请选择下一步操作:", new JScrollPane(area)},
+                        "更新失败", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE,
+                        null, options, options[0]);
+                if (choice == 0) {
+                    holder[0] = FailureAction.RETRY;
+                } else if (choice == 1 && summary.rollbackAvailable) {
+                    holder[0] = FailureAction.ROLLBACK;
+                } else {
+                    holder[0] = FailureAction.ABORT;
+                }
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancelledException();
+        } catch (InvocationTargetException e) {
+            holder[0] = FailureAction.ABORT;
+        }
+        failurePrompted = true;
+        return holder[0] == null ? FailureAction.ABORT : holder[0];
+    }
+
+    @Override
+    public void rolledBack(final UpdateSummary summary) {
+        runLater(() -> {
+            finished = true;
+            phaseLabel.setText("已回滚到更新前的状态");
+            progressBar.setIndeterminate(false);
+            progressBar.setMaximum(100);
+            progressBar.setValue(100);
+            progressBar.setString(summary.rolledBackFiles > 0
+                    ? "已恢复 " + summary.rolledBackFiles + " 个文件" : "已回滚");
+            logArea.append("\n已回滚到更新前的状态\n");
+            if (summary.rolledBackFiles > 0) {
+                logArea.append("恢复了 " + summary.rolledBackFiles + " 个旧文件");
+                if (summary.rolledBackRemoved > 0) {
+                    logArea.append(", 清理了 " + summary.rolledBackRemoved + " 个新增文件");
+                }
+                logArea.append("\n");
+            }
+            logArea.setCaretPosition(logArea.getDocument().getLength());
+            cancelButton.setText("关闭");
+            cancelButton.setEnabled(true);
+        });
+        sleepQuietly(1200);
         runLater(() -> frame.dispose());
     }
 
@@ -392,7 +486,10 @@ public final class GuiUi implements UserInterface {
         }
     }
 
-    private static void runLater(Runnable runnable) {
+    private void runLater(Runnable runnable) {
+        if (!shown) {
+            return;
+        }
         if (SwingUtilities.isEventDispatchThread()) {
             runnable.run();
         } else {

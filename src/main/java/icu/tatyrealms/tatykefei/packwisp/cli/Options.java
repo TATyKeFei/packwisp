@@ -1,5 +1,7 @@
 package icu.tatyrealms.tatykefei.packwisp.cli;
 
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateConfig;
+
 import java.nio.file.Path;
 
 /**
@@ -24,5 +26,8 @@ public final class Options {
     public boolean help;
     public boolean version;
     public int timeoutSeconds = 30;
-    public int threads = icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.DEFAULT_THREADS;
+    public int threads = UpdateConfig.DEFAULT_THREADS;
+    public boolean noBackup;
+    public int keepBackups = 2;
+    public boolean rollback;
 }

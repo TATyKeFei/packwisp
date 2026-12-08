@@ -5,23 +5,25 @@ import icu.tatyrealms.tatykefei.packwisp.cli.Options;
 import icu.tatyrealms.tatykefei.packwisp.cli.RunContext;
 import icu.tatyrealms.tatykefei.packwisp.cli.RunResolver;
 import icu.tatyrealms.tatykefei.packwisp.cli.UsageException;
-import icu.tatyrealms.tatykefei.packwisp.core.OptionalMod;
-import icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig;
-import icu.tatyrealms.tatykefei.packwisp.core.UpdateSummary;
-import icu.tatyrealms.tatykefei.packwisp.core.Updater;
-import icu.tatyrealms.tatykefei.packwisp.net.HttpConfig;
+import icu.tatyrealms.tatykefei.packwisp.download.HttpConfig;
 import icu.tatyrealms.tatykefei.packwisp.ui.ConsoleUi;
 import icu.tatyrealms.tatykefei.packwisp.ui.GuiUi;
 import icu.tatyrealms.tatykefei.packwisp.ui.UserInterface;
+import icu.tatyrealms.tatykefei.packwisp.update.BackupManager;
+import icu.tatyrealms.tatykefei.packwisp.update.GameDirectoryLock;
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateConfig;
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateSummary;
+import icu.tatyrealms.tatykefei.packwisp.update.Updater;
 import icu.tatyrealms.tatykefei.packwisp.util.CancelledException;
 import icu.tatyrealms.tatykefei.packwisp.util.Log;
 import icu.tatyrealms.tatykefei.packwisp.util.PackwispException;
+import icu.tatyrealms.tatykefei.packwisp.util.PathUtil;
 import icu.tatyrealms.tatykefei.packwisp.util.Version;
 
 import java.awt.GraphicsEnvironment;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 /**
  * Packwisp 入口
@@ -53,25 +55,22 @@ public final class Main {
             System.out.println("Packwisp " + Version.VERSION);
             return Options.EXIT_OK;
         }
+        if (options.rollback) {
+            return rollback(options);
+        }
 
         try {
             HttpConfig httpConfig = new HttpConfig(options.timeoutSeconds);
 
-            // 仅 GUI 模式做只读预检：无更新时不弹窗，直接返回
-            if (!options.noGui && !GraphicsEnvironment.isHeadless() && !options.dryRun) {
-                int probe = probeUpdates(options, httpConfig);
-                if (probe == PROBE_NO_UPDATE) {
-                    return Options.EXIT_OK;
-                }
-            }
-
             UserInterface ui = createUi(options);
             boolean started = false;
             try {
-                ui.start();
+                if (!(ui instanceof GuiUi)) {
+                    ui.start();
+                }
                 started = true;
                 RunContext context = RunResolver.resolve(options, httpConfig);
-                UpdateConfig config = buildConfig(options, false);
+                UpdateConfig config = buildConfig(options);
 
                 Updater updater = new Updater(context.packSource, context.gameDir,
                         config, ui, httpConfig);
@@ -79,6 +78,7 @@ public final class Main {
                 return summary.hasErrors() ? Options.EXIT_ERROR : Options.EXIT_OK;
             } catch (CancelledException e) {
                 if (started) {
+                    ui.show();
                     ui.cancelled();
                 } else {
                     System.out.println("更新已取消");
@@ -87,6 +87,7 @@ public final class Main {
             } catch (PackwispException e) {
                 Log.error("更新失败", e);
                 if (started) {
+                    ui.show();
                     ui.error(e.getMessage(), e);
                 } else {
                     System.err.println("错误: " + e.getMessage());
@@ -95,6 +96,7 @@ public final class Main {
             } catch (RuntimeException e) {
                 Log.error("发生未预期的错误", e);
                 if (started) {
+                    ui.show();
                     ui.error("发生未预期的错误: " + e.getMessage(), e);
                 } else {
                     System.err.println("发生未预期的错误: " + e.getMessage());
@@ -107,102 +109,69 @@ public final class Main {
         }
     }
 
-    private static final int PROBE_NO_UPDATE = 0;
-    private static final int PROBE_SHOW_UI = 1;
-
     /**
-     * 只读预检：用静默界面跑一次 dryRun，判断是否有更新/错误需要展示界面。
-     * 预检失败时不阻断，回退到正常流程让界面显示错误。
+     * 回滚到最近一次更新前的备份
      */
-    private static int probeUpdates(Options options, HttpConfig httpConfig) {
-        try {
-            RunContext context = RunResolver.resolve(options, httpConfig);
-            UpdateConfig config = buildConfig(options, true);
-            UpdateSummary summary = new Updater(context.packSource, context.gameDir,
-                    config, new SilentUi(), httpConfig).run();
-            if (summary.hasErrors() || options.configureOptions
-                    || summary.plannedDownloads > 0 || summary.plannedDeletes > 0) {
-                return PROBE_SHOW_UI;
+    private static int rollback(Options options) {
+        Path gameDir = rollbackGameDir(options);
+        try (GameDirectoryLock lock = GameDirectoryLock.acquire(gameDir)) {
+            Log.init(gameDir, options.verbose);
+            BackupManager.RollbackResult result = new BackupManager(gameDir).rollback();
+            if (result == null) {
+                System.out.println("没有可回滚的备份: " + gameDir.resolve(".packwisp").resolve("backup"));
+                return Options.EXIT_ERROR;
             }
-            Log.info("没有更新, 跳过图形界面");
-            return PROBE_NO_UPDATE;
-        } catch (CancelledException | PackwispException | RuntimeException e) {
-            // 预检异常交由正常流程显示
-            return PROBE_SHOW_UI;
+            System.out.println("已回滚到备份: " + result.time()
+                    + (result.packName().isEmpty() ? "" : " (" + result.packName() + ")"));
+            System.out.println("备份目录: " + result.backupDir());
+            System.out.println("已恢复 " + result.restored() + " 个文件, 清理 " + result.removed() + " 个新增文件");
+            if (options.verbose) {
+                for (String file : result.files()) {
+                    System.out.println("  " + file);
+                }
+            }
+            return Options.EXIT_OK;
+        } catch (PackwispException e) {
+            System.err.println("回滚失败: " + e.getMessage());
+            return Options.EXIT_ERROR;
+        } finally {
+            Log.close();
         }
     }
 
-    private static UpdateConfig buildConfig(Options options, boolean probe) {
+    private static Path rollbackGameDir(Options options) {
+        if (options.gameDir != null) {
+            return options.gameDir.toAbsolutePath().normalize();
+        }
+        if (options.positional != null) {
+            String value = ArgumentParser.expandUser(options.positional.trim());
+            String lower = value.toLowerCase();
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                try {
+                    Path path = Paths.get(value).toAbsolutePath().normalize();
+                    if (Files.isDirectory(path)) {
+                        return path;
+                    }
+                } catch (RuntimeException ignored) {
+                    // 非法路径按当前目录处理
+                }
+            }
+        }
+        return PathUtil.currentDirectory();
+    }
+
+    private static UpdateConfig buildConfig(Options options) {
         UpdateConfig config = new UpdateConfig();
         config.side = options.side;
         config.noPrune = options.noPrune;
-        config.dryRun = probe || options.dryRun;
+        config.dryRun = options.dryRun;
         config.configureOptions = options.configureOptions;
         config.assumeYes = options.yes;
         config.verbose = options.verbose;
         config.threads = options.threads;
+        config.noBackup = options.noBackup;
+        config.keepBackups = options.keepBackups;
         return config;
-    }
-
-    /**
-     * 预检用的空界面：吞掉所有输出，不支持可选模组选择（走默认值）
-     */
-    private static final class SilentUi implements UserInterface {
-        @Override
-        public void start() {
-        }
-
-        @Override
-        public void setPackName(String packName) {
-        }
-
-        @Override
-        public void phase(String message, boolean indeterminate) {
-        }
-
-        @Override
-        public void progress(long done, long total, String detail) {
-        }
-
-        @Override
-        public void stats(String text) {
-        }
-
-        @Override
-        public void log(String message) {
-        }
-
-        @Override
-        public boolean supportsOptionalSelection() {
-            return false;
-        }
-
-        @Override
-        public Map<String, Boolean> chooseOptionalMods(List<OptionalMod> mods,
-                                                        Map<String, Boolean> previous) {
-            return new LinkedHashMap<String, Boolean>();
-        }
-
-        @Override
-        public boolean isCancelled() {
-            return false;
-        }
-
-        @Override
-        public void success(UpdateSummary summary) {
-        }
-
-        @Override
-        public void cancelled() {
-        }
-
-        @Override
-        public void fail(UpdateSummary summary) {
-        }
-
-        @Override
-        public void error(String message, Throwable error) {
-        }
     }
 
     private static UserInterface createUi(Options options) {

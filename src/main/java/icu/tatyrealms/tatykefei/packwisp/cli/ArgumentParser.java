@@ -1,5 +1,6 @@
 package icu.tatyrealms.tatykefei.packwisp.cli;
 
+import icu.tatyrealms.tatykefei.packwisp.update.UpdateConfig;
 import icu.tatyrealms.tatykefei.packwisp.util.Version;
 
 import java.nio.file.Path;
@@ -117,14 +118,38 @@ public final class ArgumentParser {
                 } catch (NumberFormatException e) {
                     throw new UsageException("--threads 需要整数: " + value);
                 }
-                if (parsed < 1 || parsed > icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.MAX_THREADS) {
+                if (parsed < 1 || parsed > UpdateConfig.MAX_THREADS) {
                     throw new UsageException("--threads 必须在 1 到 "
-                            + icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.MAX_THREADS + " 之间");
+                            + UpdateConfig.MAX_THREADS + " 之间");
                 }
                 options.threads = parsed;
+            } else if ("--no-backup".equals(name)) {
+                rejectInlineValue(name, inlineValue);
+                options.noBackup = true;
+            } else if ("--rollback".equals(name)) {
+                rejectInlineValue(name, inlineValue);
+                options.rollback = true;
+            } else if ("--keep-backups".equals(name)) {
+                String value = value(name, inlineValue, args, ++i);
+                if (inlineValue != null) {
+                    i--;
+                }
+                int parsed;
+                try {
+                    parsed = Integer.parseInt(value.trim());
+                } catch (NumberFormatException e) {
+                    throw new UsageException("--keep-backups 需要整数: " + value);
+                }
+                if (parsed < 1 || parsed > 50) {
+                    throw new UsageException("--keep-backups 必须在 1 到 50 之间");
+                }
+                options.keepBackups = parsed;
             } else {
                 throw new UsageException("未知选项: " + arg);
             }
+        }
+        if (options.dryRun && options.rollback) {
+            throw new UsageException("--dry-run 不能与 --rollback 同时使用");
         }
         return options;
     }
@@ -198,7 +223,10 @@ public final class ArgumentParser {
                 + "      --dry-run           只显示计划, 不实际修改文件\n"
                 + "      --timeout <秒>      网络超时时间, 默认 30\n"
                 + "  -j, --threads <数量>  并行下载线程数, 默认 "
-                + icu.tatyrealms.tatykefei.packwisp.core.UpdateConfig.DEFAULT_THREADS + "\n"
+                + UpdateConfig.DEFAULT_THREADS + "\n"
+                + "      --no-backup         更新成功后不保留本次备份\n"
+                + "      --keep-backups <n>  保留最近 n 份备份, 默认 2\n"
+                + "      --rollback          回滚到最近一次更新前的备份\n"
                 + "  -v, --verbose           输出详细日志\n"
                 + "  -h, --help              显示帮助\n"
                 + "  -V, --version           显示版本\n"
